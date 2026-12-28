@@ -1,0 +1,113 @@
+name: Bandingkan modul stock
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Link full OTA
+        required: true
+        default: https://android.googleapis.com/packages/ota-api/package/e2e0ffe348757c6911a63f090431c25ac198b320.zip
+      run_id:
+        description: ID run build yang hijau (angka di URL)
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  cek:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Alat
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lz4 erofs-utils e2fsprogs
+          pip install --break-system-packages payload-dumper==0.3.0 pyelftools
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Ambil hasil build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "${{ inputs.run_id }}" -R "$GITHUB_REPOSITORY" -n hasil-r53 -D build
+      - name: Download OTA
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          curl -fL --retry 3 -o ota.zip "$URL"
+          unzip -p ota.zip META-INF/com/android/metadata | tee metadata.txt
+          if grep -q '^pre-build' metadata.txt; then echo "::error::Ini OTA incremental, butuh full OTA"; exit 1; fi
+          unzip -q ota.zip payload.bin && rm ota.zip
+      - name: Ekstrak partisi
+        run: |
+          payload_dumper --out img --partitions vendor_boot,vendor_dlkm,system_dlkm payload.bin
+          rm payload.bin
+          mkdir -p mods/vendor_boot
+          for p in vendor_dlkm system_dlkm; do
+            [ -f img/$p.img ] || continue
+            mkdir -p mods/$p
+            fsck.erofs --extract=mods/$p img/$p.img || debugfs -R "rdump / mods/$p" img/$p.img
+          done
+      - name: Ekstrak vendor_boot
+        run: |
+          cat > vb.py <<'PY'
+          import subprocess, os
+          d = open('img/vendor_boot.img','rb').read()
+          n = 0
+          for magic, cmd in ((b'\x02\x21\x4c\x18', ['lz4','-dc']), (b'\x1f\x8b\x08', ['gzip','-dc'])):
+              i = d.find(magic)
+              if i < 0: continue
+              c = subprocess.run(cmd, input=d[i:], capture_output=True).stdout
+              p = 0
+              while True:
+                  p = c.find(b'070701', p)
+                  if p < 0: break
+                  h = c[p:p+110]
+                  size, nlen = int(h[54:62],16), int(h[94:102],16)
+                  name = c[p+110:p+110+nlen-1].decode(errors='replace')
+                  data = (p+110+nlen+3) & ~3
+                  if name.endswith('.ko'):
+                      open('mods/vendor_boot/'+os.path.basename(name),'wb').write(c[data:data+size]); n += 1
+                  p = data+size
+              break
+          print('modul vendor_boot:', n)
+          PY
+          python3 vb.py
+      - name: Bandingkan CRC
+        run: |
+          cat > cmp.py <<'PY'
+          import glob, struct, collections
+          from elftools.elf.elffile import ELFFile
+          ours = {}
+          for l in open('build/Module.symvers'):
+              a = l.split('\t'); ours[a[1]] = int(a[0],16)
+          imports, exported = [], set()
+          files = glob.glob('mods/**/*.ko', recursive=True)
+          for f in files:
+              e = ELFFile(open(f,'rb'))
+              sec = lambda n: (e.get_section_by_name(n).data() if e.get_section_by_name(n) else b'')
+              names, crcs = sec('__version_ext_names'), sec('__version_ext_crcs')
+              if names:
+                  nl = [x.decode() for x in names.split(b'\0') if x]
+                  imports += [(f,s,c) for s,c in zip(nl, struct.unpack('<%dI'%(len(crcs)//4), crcs))]
+              else:
+                  v = sec('__versions')
+                  for i in range(0,len(v),64):
+                      imports.append((f, v[i+8:i+64].split(b'\0')[0].decode(), struct.unpack('<Q',v[i:i+8])[0]))
+              st = e.get_section_by_name('.symtab')
+              for s in (st.iter_symbols() if st else []):
+                  if s.name.startswith('__ksymtab_'): exported.add(s.name[10:])
+          bad = collections.defaultdict(set); miss = collections.defaultdict(set); ok = set()
+          for f,s,c in imports:
+              if s in ours:
+                  if ours[s] == c: ok.add(s)
+                  else: bad[s].add(f)
+              elif s not in exported: miss[s].add(f)
+          with open('laporan.txt','w') as o:
+              print(f'modul={len(files)} cocok={len(ok)} beda_crc={len(bad)} hilang={len(miss)}', file=o)
+              for t,d in (('BEDA',bad),('HILANG',miss)):
+                  for s in sorted(d): print(t, s, len(d[s]), sorted(d[s])[0], file=o)
+          assert files and imports, 'tidak ada modul/versi yang terbaca'
+          PY
+          python3 cmp.py
+          head -40 laporan.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: laporan-modul
+          path: laporan.txt
