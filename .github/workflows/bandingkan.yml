@@ -2,10 +2,6 @@ name: Bandingkan modul stock
 on:
   workflow_dispatch:
     inputs:
-      url:
-        description: Link full OTA
-        required: true
-        default: https://android.googleapis.com/packages/ota-api/package/e2e0ffe348757c6911a63f090431c25ac198b320.zip
       run_id:
         description: ID run build yang hijau (angka di URL)
         required: true
@@ -15,32 +11,44 @@ permissions:
 jobs:
   cek:
     runs-on: ubuntu-24.04
+    env:
+      FULL: https://android.googleapis.com/packages/ota-api/package/e2e0ffe348757c6911a63f090431c25ac198b320.zip
+      INC: https://android.googleapis.com/packages/ota-api/package/afa509a5177b868c14135a71865016eb75162101.zip
     steps:
       - name: Alat
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y lz4 erofs-utils e2fsprogs
-          pip install --break-system-packages payload-dumper==0.3.0 pyelftools
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          pip install --break-system-packages pyelftools
+          cargo install --locked --git https://github.com/rhythmcache/payload-dumper-rust --rev 599e9953f841c9d4c4243b3d0e296eb3af231f65
       - name: Ambil hasil build
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "${{ inputs.run_id }}" -R "$GITHUB_REPOSITORY" -n hasil-r53 -D build
-      - name: Download OTA
-        env:
-          URL: ${{ inputs.url }}
+      - name: Ekstrak paket 130
         run: |
-          curl -fL --retry 3 -o ota.zip "$URL"
-          unzip -p ota.zip META-INF/com/android/metadata | tee metadata.txt
-          if grep -q '^pre-build' metadata.txt; then echo "::error::Ini OTA incremental, butuh full OTA"; exit 1; fi
-          unzip -q ota.zip payload.bin && rm ota.zip
-      - name: Ekstrak partisi
+          curl -fsSL --retry 3 -o full.zip "$FULL"
+          payload_dumper full.zip -i boot,init_boot,vendor_boot,vendor_dlkm,system_dlkm -o old
+          rm full.zip
+      - name: Tempel incremental ke 160
         run: |
-          payload_dumper --out img --partitions vendor_boot,vendor_dlkm,system_dlkm payload.bin
-          rm payload.bin
+          curl -fsSL --retry 3 -o inc.zip "$INC"
+          unzip -p inc.zip META-INF/com/android/metadata | grep -E 'osversion|incremental'
+          payload_dumper inc.zip --list | tee list.txt
+          mkdir -p img
+          for p in boot init_boot vendor_boot vendor_dlkm system_dlkm; do
+            if grep -qw "$p" list.txt; then
+              payload_dumper inc.zip -i "$p" --source-dir old -o img
+            else
+              echo "$p tidak berubah"; cp "old/$p.img" img/
+            fi
+            test -s "img/$p.img"
+          done
+          rm -rf inc.zip old
+      - name: Ekstrak modul
+        run: |
           mkdir -p mods/vendor_boot
           for p in vendor_dlkm system_dlkm; do
-            [ -f img/$p.img ] || continue
             mkdir -p mods/$p
             fsck.erofs --extract=mods/$p img/$p.img || debugfs -R "rdump / mods/$p" img/$p.img
           done
@@ -107,7 +115,16 @@ jobs:
           PY
           python3 cmp.py
           head -40 laporan.txt
+          strings $(find mods -name '*.ko' | head -1) | grep '^vermagic' || true
+          find mods -name pvrsrvkm.ko | head -1 | xargs -r strings | grep '^vermagic' || true
       - uses: actions/upload-artifact@v4
         with:
           name: laporan-modul
           path: laporan.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stock-160
+          path: |
+            img/boot.img
+            img/init_boot.img
+            img/vendor_boot.img
