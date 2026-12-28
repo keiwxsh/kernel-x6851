@@ -1,0 +1,14 @@
+name: Cek info OTA
+on: workflow_dispatch
+jobs:
+  cek:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          pip install --break-system-packages remotezip
+          python3 - <<'EOF'
+          from remotezip import RemoteZip
+          u = "https://android.googleapis.com/packages/ota-api/package/afa509a5177b868c14135a71865016eb75162101.zip"
+          with RemoteZip(u) as z:
+              print(z.read("META-INF/com/android/metadata").decode())
+          EOF
