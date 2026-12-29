@@ -1,0 +1,88 @@
+name: Tes boot QEMU
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      AOSP: https://android.googlesource.com
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependensi
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev libdw-dev cpio kmod python3 rsync
+      - name: Toolchain Google
+        run: |
+          T="$RUNNER_TEMP/tc"
+          mkdir -p "$T/clang" "$T/rust" "$T/tools"
+          get() { curl -fL --retry 3 "$1" | tar -xz -C "$2"; }
+          R=refs/heads/main-kernel-2025
+          get "$AOSP/platform/prebuilts/clang/host/linux-x86/+archive/$R/clang-r536225.tar.gz" "$T/clang"
+          get "$AOSP/platform/prebuilts/rust/+archive/$R/linux-x86/1.82.0.tar.gz" "$T/rust"
+          get "$AOSP/kernel/prebuilts/build-tools/+archive/$R/linux-x86.tar.gz" "$T/tools"
+          PATH="$T/clang/bin:$T/rust/bin:$PATH" LIBCLANG_PATH="$T/clang/lib" \
+            cargo install --locked --root "$T/bindgen" bindgen-cli@0.72.1
+          printf '%s\n' "$T/tools/bin" "$T/bindgen/bin" "$T/rust/bin" "$T/clang/bin" >> "$GITHUB_PATH"
+          echo "LIBCLANG_PATH=$T/clang/lib" >> "$GITHUB_ENV"
+      - name: Siapkan config dari HP
+        run: |
+          test -f stock.config || { echo "::error::stock.config belum ada di root repo"; exit 1; }
+          mkdir -p out
+          cp stock.config out/.config
+          scripts/config --file out/.config -d TRIM_UNUSED_KSYMS -d MODULE_SIG_PROTECT
+          make O=out ARCH=arm64 LLVM=1 rustavailable olddefconfig
+          scripts/diffconfig stock.config out/.config | tee out/beda-config.txt
+      - name: Build
+        run: |
+          touch protected_module_names_list
+          export KBUILD_GENDWARFKSYMS_STABLE=1
+          make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 Image modules
+      - name: Alat QEMU
+        run: sudo apt-get install -y qemu-system-arm gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - name: Bikin initramfs tes
+        run: |
+          mkdir -p ramfs/dev ramfs/proc
+          cat > init.c <<'C'
+          #include <fcntl.h>
+          #include <stdio.h>
+          #include <unistd.h>
+          #include <sys/mount.h>
+          #include <sys/reboot.h>
+          #include <sys/stat.h>
+          #include <sys/syscall.h>
+          #include <sys/sysmacros.h>
+          int main(void) {
+              const char *m[] = {"/zsmalloc.ko", "/rfkill.ko", "/can.ko"};
+              int bad = 0;
+              mknod("/dev/ttyAMA0", S_IFCHR | 0600, makedev(204, 64));
+              int tty = open("/dev/ttyAMA0", O_WRONLY);
+              if (tty >= 0) { dup2(tty, 1); dup2(tty, 2); }
+              if (mount("proc", "/proc", "proc", 0, 0)) bad++;
+              for (int i = 0; i < 3; i++) {
+                  int fd = open(m[i], O_RDONLY);
+                  if (fd < 0 || syscall(SYS_finit_module, fd, "", 0)) { perror(m[i]); bad++; }
+                  else printf("modul OK: %s\n", m[i]);
+              }
+              printf(bad ? "HASIL-TES: GAGAL\n" : "HASIL-TES: LULUS\n");
+              fflush(stdout);
+              sleep(2);
+              reboot(RB_POWER_OFF);
+              return 1;
+          }
+          C
+          aarch64-linux-gnu-gcc -static -O2 -Wall init.c -o ramfs/init
+          cp out/mm/zsmalloc.ko out/net/rfkill/rfkill.ko out/net/can/can.ko ramfs/
+          (cd ramfs && find . | cpio -o -H newc | gzip) > initramfs.gz
+      - name: Boot di QEMU
+        run: |
+          timeout 600 qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a76 -smp 4 -m 2048 \
+            -nographic -no-reboot -kernel out/arch/arm64/boot/Image -initrd initramfs.gz \
+            -append "console=ttyAMA0 panic=-1 rdinit=/init" | tee boot.log || true
+          grep -q 'HASIL-TES: LULUS' boot.log
+          ! grep -qE 'Kernel panic|Internal error: Oops' boot.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-qemu
+          path: boot.log
