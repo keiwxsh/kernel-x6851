@@ -1,0 +1,60 @@
+name: Build repro PowerVR
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Build
+        run: |
+          sudo apt-get install -y ninja-build
+          git clone -q https://github.com/sie9hart/powervr-vulkan-repros r
+          cd r
+          git checkout -q 7e6c9f2842131076f8f82f554684061969ae9eac
+          ANDROID_NDK="$ANDROID_NDK_LATEST_HOME" sh build.sh
+          mkdir ../paket
+          cp build/repro_* ../paket/
+      - name: Skrip untuk HP
+        run: |
+          cat > paket/run.sh <<'SH'
+          #!/system/bin/sh
+          cd "$(dirname "$0")"
+          chmod 755 repro_*
+          run() {
+              echo "=== $*"
+              timeout 120 ./"$@"
+              echo "exit=$?"
+          }
+          getprop ro.product.model
+          getprop ro.build.fingerprint
+          uname -r
+          run repro_view_format control
+          run repro_view_format srgb-image-unorm-view
+          run repro_view_format unorm-image-srgb-view
+          run repro_view_format srgb-image-unorm-view nodraw
+          run repro_view_format unorm-image-srgb-view nodraw
+          run repro_unused_attachment control
+          run repro_unused_attachment unused-nowrite
+          run repro_unused_attachment unused-write
+          run repro_unused_attachment unused-nowrite msaa2
+          run repro_unused_attachment unused-write msaa2
+          run repro_compute_cache inprocess
+          run repro_compute_cache mixed
+          rm -f cache.bin
+          run repro_compute_cache save cache.bin
+          run repro_compute_cache load cache.bin
+          run repro_concurrent_compile 4 60 serial
+          run repro_concurrent_compile 8 150
+          for args in "same" "different" "same onepass" "different onepass" "same msaa2" \
+          "different msaa2" "same onepass msaa2" "different onepass msaa2" \
+          "different sample" "different sample msaa2" "different sample-back msaa2" \
+          "different sample general msaa2" "different depthpass" \
+          "different depthpass msaa2"; do
+          run repro_depth_equal $args
+          done
+          run repro_baked_stride keyed
+          run repro_baked_stride shared
+          SH
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repro
+          path: paket/
