@@ -28,7 +28,7 @@ jobs:
       - name: Ekstrak paket 130
         run: |
           curl -fsSL --retry 3 -o full.zip "$FULL"
-          payload_dumper full.zip -i boot,init_boot,vendor_boot,vendor_dlkm,system_dlkm -o old
+          payload_dumper full.zip -i boot,vendor_boot,vendor_dlkm,system_dlkm -o old
           rm full.zip
       - name: Tempel incremental ke 160
         run: |
@@ -36,7 +36,7 @@ jobs:
           unzip -p inc.zip META-INF/com/android/metadata | grep -E 'osversion|incremental'
           payload_dumper inc.zip --list | tee list.txt
           mkdir -p img
-          for p in boot init_boot vendor_boot vendor_dlkm system_dlkm; do
+          for p in boot vendor_boot vendor_dlkm system_dlkm; do
             if grep -qw "$p" list.txt; then
               payload_dumper inc.zip -i "$p" --source-dir old -o img
             else
@@ -126,5 +126,4 @@ jobs:
           name: stock-160
           path: |
             img/boot.img
-            img/init_boot.img
             img/vendor_boot.img
