@@ -1,0 +1,70 @@
+name: Upstream ACK merge bertahap (6.12.58 ke 6.12.92)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upstream
+          fetch-depth: 0
+      - name: Backup snapshot lama dan siapkan file custom
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "OLD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          if git rev-parse -q --verify refs/tags/upstream-snapshot-6.12.58 >/dev/null; then
+            echo "tag backup sudah ada: $(git rev-parse refs/tags/upstream-snapshot-6.12.58)"
+          else
+            git tag -a upstream-snapshot-6.12.58 -m "Backup snapshot branch upstream sebelum rewrite history ACK (6.12.58)"
+            git push origin refs/tags/upstream-snapshot-6.12.58
+          fi
+          mkdir -p /tmp/custom/.github/workflows
+          for f in bandingkan.yml boot-img.yml repro.yml upstream.yml upstream-merge.yml; do
+            cp ".github/workflows/$f" "/tmp/custom/.github/workflows/$f"
+          done
+          cp README-UPSTREAM.md README-X6851.md stock.config /tmp/custom/
+          ls -R /tmp/custom
+      - name: Fetch tag ACK
+        run: |
+          set -euo pipefail
+          git remote add ack https://android.googlesource.com/kernel/common
+          refs=""
+          for v in 58 60 63 69 74 77 81 89 90 92; do
+            refs="$refs refs/tags/android16-6.12.${v}_r00:refs/tags/android16-6.12.${v}_r00"
+          done
+          refs="$refs refs/tags/android16-6.12-2026-09_r28:refs/tags/android16-6.12-2026-09_r28"
+          git fetch --no-tags ack $refs
+      - name: Bangun history ACK dan merge satu-satu
+        run: |
+          set -euo pipefail
+          git checkout -B upstream-rebuilt android16-6.12.58_r00
+          cp -r /tmp/custom/. .
+          git add .github/workflows/bandingkan.yml .github/workflows/boot-img.yml \
+            .github/workflows/repro.yml .github/workflows/upstream.yml \
+            .github/workflows/upstream-merge.yml \
+            README-UPSTREAM.md README-X6851.md stock.config
+          git commit -m "x6851: add workflows, stock config and docs"
+          for v in 60 63 69 74 77 81 89 90 92; do
+            echo "== merge 6.12.$v"
+            git merge --no-ff -m "Merge ACK android16-6.12.${v}_r00 (6.12.$v) into upstream" \
+              "android16-6.12.${v}_r00"
+          done
+          echo "== merge rilis kuartal 2026-09_r28"
+          git merge --no-ff -m "Merge ACK android16-6.12-2026-09_r28 (6.12.92 KMI 6) into upstream" \
+            android16-6.12-2026-09_r28
+          grep -m1 '^SUBLEVEL' Makefile
+          test "$(sed -n 's/^SUBLEVEL = //p' Makefile | head -1)" = "92"
+          test -f stock.config
+          git log --oneline -12
+          echo "total commit: $(git rev-list --count HEAD)"
+      - name: Force-push ke branch upstream
+        run: |
+          set -euo pipefail
+          git push --force-with-lease="upstream:$OLD_SHA" origin HEAD:upstream
+          echo "upstream sekarang: $(git rev-parse HEAD)"
