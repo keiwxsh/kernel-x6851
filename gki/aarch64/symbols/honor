@@ -313,6 +313,8 @@
   __traceiter_android_vh_f2fs_printk
   __tracepoint_android_vh_f2fs_create
   __traceiter_android_vh_f2fs_create
+  __traceiter_android_vh_dd_dispatch_request_bypass
+  __tracepoint_android_vh_dd_dispatch_request_bypass
   wb_wakeup
   redirty_tail_locked
   bdi_list
@@ -350,6 +352,8 @@
   __tracepoint_android_vh_tcp_select_window
   __traceiter_android_vh_uplink_send_msg
   __tracepoint_android_vh_uplink_send_msg
+  __traceiter_tcp_send_reset
+  __tracepoint_tcp_send_reset
   __traceiter_android_vh_tcp_fastsyn
   __tracepoint_android_vh_tcp_fastsyn
   __traceiter_android_vh_tcp_state_change

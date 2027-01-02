@@ -1864,6 +1864,8 @@
   serial8250_resume_port
   serial8250_suspend_port
   serial8250_unregister_port
+  set_direct_map_default_noflush
+  set_direct_map_invalid_noflush
   set_normalized_timespec64
   set_page_dirty_lock
   __SetPageMovable
@@ -2487,6 +2489,7 @@
   vmap
   __vma_start_write
   vmf_insert_pfn
+  vmf_insert_pfn_pmd
   vmf_insert_pfn_prot
   vm_get_page_prot
   vm_unmapped_area

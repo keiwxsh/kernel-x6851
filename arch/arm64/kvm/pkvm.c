@@ -228,7 +228,12 @@ static int __init early_hyp_lm_size_mb_cfg(char *arg)
 }
 early_param("kvm-arm.hyp_lm_size_mb", early_hyp_lm_size_mb_cfg);
 
-DEFINE_STATIC_KEY_FALSE(kvm_ffa_unmap_on_lend);
+static int __init early_ffa_max_nr_constituents(char *arg)
+{
+	return kstrtoul(arg, 10, &kvm_nvhe_sym(ffa_max_nr_constituents));
+}
+
+early_param("kvm-arm.ffa_max_nr_constituents", early_ffa_max_nr_constituents);
 
 void __init kvm_hyp_reserve(void)
 {
@@ -1155,7 +1160,7 @@ static int pkvm_reloc_imported_symbol(struct pkvm_el2_module *importer,
 {
 	u32 insn = le32_to_cpu(*sym->rela_pos);
 	unsigned long hyp_orig, hyp_dst;
-	u64 imm, offset;
+	s64 offset;
 
 	if (!within_pkvm_module_section(&importer->text,
 					(unsigned long)sym->rela_pos)) {
@@ -1174,27 +1179,17 @@ static int pkvm_reloc_imported_symbol(struct pkvm_el2_module *importer,
 
 	hyp_dst = __pkvm_el2_mod_va(exporter, (void *)sym_addr);
 	hyp_orig = __pkvm_el2_mod_va(importer, (void *)sym->rela_pos);
-
-	/*
-	 * Module hyp VAs are allocated going upward. The exporter being loaded
-	 * before the importer, the destination address MUST be lower than the
-	 * origin.
-	 */
-	if (WARN_ON(hyp_dst > hyp_orig))
-		return -EINVAL;
-
-	offset = hyp_orig - hyp_dst;
+	offset = (s64)hyp_dst - (s64)hyp_orig;
 
 	/* imm26 is 2's complement and equals to offset / 4 */
 	offset >>= 2;
-	if (offset > BIT(25)) {
-		pr_warn("Exported symbol %s is too far for the relocation in module %s\n",
-			sym->name, pkvm_el2_mod_to_module(importer)->name);
+	if (offset < -(s64)BIT(25) || offset >= (s64)BIT(25)) {
+		pr_warn("pKVM symbol %s@0x%lx is too far to branch from 0x%lx [%s]\n",
+			sym->name, hyp_dst, hyp_orig, pkvm_el2_mod_to_module(importer)->name);
 		return -ERANGE;
 	}
 
-	imm = -offset;
-	insn = aarch64_insn_encode_immediate(AARCH64_INSN_IMM_26, insn, imm);
+	insn = aarch64_insn_encode_immediate(AARCH64_INSN_IMM_26, insn, offset);
 
 	return aarch64_insn_patch_text_nosync((void *)sym->rela_pos, insn);
 }
@@ -1525,7 +1520,8 @@ int __pkvm_load_el2_module(struct module *this, unsigned long *token)
 	if (ret) {
 		kvm_err("Failed to init EL2 module: %d\n", ret);
 		list_del(&mod->node);
-		pkvm_unmap_module_sections(secs_map, hyp_va, ARRAY_SIZE(secs_map));
+		pkvm_unmap_module_sections(secs_map + secs_first, hyp_va,
+					   ARRAY_SIZE(secs_map) - secs_first);
 		module_put(this);
 		return ret;
 	}
@@ -1871,6 +1867,9 @@ int pkvm_pgtable_stage2_flush(struct kvm_pgtable *pgt, u64 addr, u64 size)
 	struct kvm *kvm = kvm_s2_mmu_to_kvm(pgt->mmu);
 	struct pkvm_mapping *mapping;
 
+	if (cpus_have_final_cap(ARM64_HAS_STAGE2_FWB) && !(pgt->flags & KVM_PGTABLE_S2_NOFWB))
+		return 0;
+
 	lockdep_assert_held(&kvm->mmu_lock);
 	for_each_mapping_in_range_safe(pgt, addr, addr + size, mapping)
 		__clean_dcache_guest_page(pfn_to_kaddr(mapping->pfn), PAGE_SIZE * mapping->nr_pages);
@@ -1919,9 +1918,40 @@ int pkvm_pgtable_stage2_split(struct kvm_pgtable *pgt, u64 addr, u64 size, void 
 	return -EINVAL;
 }
 
-static int early_ffa_unmap_on_lend_cfg(char *arg)
+static int __init early_ffa_unmap_on_lend_cfg(char *arg)
 {
-	static_branch_enable(&kvm_ffa_unmap_on_lend);
+	char *token;
+	bool enable;
+
+	if (!arg) {
+		kvm_nvhe_sym(__pkvm_ffa_unmap_on_lend) = PKVM_FFA_UNMAP_ON_LEND_ON;
+		return 0;
+	}
+
+	while ((token = strsep(&arg, ","))) {
+		u64 val;
+
+		if (!*token)
+			continue;
+
+		if (!strcmp(token, "full")) {
+			kvm_nvhe_sym(__pkvm_ffa_unmap_on_lend) = PKVM_FFA_UNMAP_ON_LEND_FULL;
+		} else if (!strncmp(token, "nr_handles=", 11)) {
+			if (kstrtoull(token + 11, 10, &val) || !val) {
+				kvm_err("kvm-arm.ffa-unmap-on-lend: Invalid nr_handles '%s'\n",
+					token + 11);
+				return -EINVAL;
+			}
+			kvm_nvhe_sym(kvm_ffa_spm_nr_pages) =
+				DIV_ROUND_UP(val * KVM_FFA_SPM_HANDLE_SIZE, PAGE_SIZE);
+		} else if (!kstrtobool(token, &enable)) {
+			kvm_nvhe_sym(__pkvm_ffa_unmap_on_lend) = enable;
+		} else {
+			kvm_err("kvm-arm.ffa-unmap-on-lend: Unknown argument '%s'\n", token);
+			return -EINVAL;
+		}
+	}
+
 	return 0;
 }
 
