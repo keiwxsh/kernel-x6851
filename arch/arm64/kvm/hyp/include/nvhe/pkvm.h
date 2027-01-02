@@ -13,6 +13,9 @@
 #include <nvhe/gfp.h>
 #include <nvhe/spinlock.h>
 
+/* Sentinel: distinct from NULL and any real pkvm_hyp_vcpu pointer. */
+#define PKVM_PVMFW_ENTERED ((struct pkvm_hyp_vcpu *)-1L)
+
 /*
  * Holds the relevant data for maintaining the vcpu state completely at hyp.
  */
@@ -52,6 +55,12 @@ struct kvm_ffa_buffers {
 	u64 vm_creating_bitmap;
 };
 
+enum protected_vm_state {
+	PROTECTED_VM_ALIVE = 0,
+	PROTECTED_VM_DYING,
+	PROTECTED_VM_DEAD,
+};
+
 /*
  * Holds the relevant data for running a protected vm.
  */
@@ -71,19 +80,31 @@ struct pkvm_hyp_vm {
 	struct list_head pviommus;
 	struct hyp_pool iommu_pool;
 	struct list_head domains;
-	/* Primary vCPU pending entry to the pvmfw */
-	struct pkvm_hyp_vcpu *pvmfw_entry_vcpu;
+	/*
+	 * Primary vCPU slot, set once at first successful init and
+	 * never cleared after the primary has entered pvmfw. Encodings:
+	 *   NULL                - no primary claimed.
+	 *   real vCPU pointer   - claimed; for pvmfw VMs, not yet entered.
+	 *   PKVM_PVMFW_ENTERED  - claimed and has entered pvmfw (sticky).
+	 */
+	struct pkvm_hyp_vcpu *primary_vcpu;
+
+	/*
+	 * Set once the guest relinquishes a page in the pvmfw range: pvmfw
+	 * is never copied into that range again.
+	 */
+	bool pvmfw_relinquished;
 
 	unsigned short refcount;
 
 	hyp_spinlock_t vcpus_lock;
 
 	/*
-	 * True when the guest is being torn down. When in this state, the
-	 * guest's vCPUs can't be loaded anymore, but its pages can be
+	 * Bigger than one when the guest is being torn down. When in this state,
+	 * the guest's vCPUs can't be loaded anymore, but its pages can be
 	 * reclaimed by the host.
 	 */
-	bool is_dying;
+	enum protected_vm_state is_dying;
 
 	struct kvm_ffa_buffers ffa_buf;
 	struct list_head vm_list;
@@ -141,7 +162,7 @@ void kvm_init_pvm_id_regs(struct kvm_vcpu *vcpu);
 void kvm_reset_pvm_sys_regs(struct kvm_vcpu *vcpu);
 int kvm_check_pvm_sysreg_table(void);
 
-void pkvm_reset_vcpu(struct pkvm_hyp_vcpu *hyp_vcpu);
+int pkvm_reset_vcpu(struct pkvm_hyp_vcpu *hyp_vcpu);
 
 bool kvm_handle_pvm_hvc64(struct kvm_vcpu *vcpu, u64 *exit_code);
 bool kvm_hyp_handle_hvc64(struct kvm_vcpu *vcpu, u64 *exit_code);
@@ -161,7 +182,7 @@ static inline bool pkvm_ipa_range_has_pvmfw(struct pkvm_hyp_vm *vm,
 	struct kvm_protected_vm *pkvm = &vm->kvm.arch.pkvm;
 	u64 pvmfw_load_end = pkvm->pvmfw_load_addr + pvmfw_size;
 
-	if (!pkvm_hyp_vm_has_pvmfw(vm))
+	if (!pkvm_hyp_vm_has_pvmfw(vm) || vm->pvmfw_relinquished)
 		return false;
 
 	return ipa_end > pkvm->pvmfw_load_addr && ipa_start < pvmfw_load_end;

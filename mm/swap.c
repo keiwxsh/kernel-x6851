@@ -512,7 +512,6 @@ void folio_mark_accessed(struct folio *folio)
 			__lru_cache_activate_folio(folio);
 		folio_clear_referenced(folio);
 		workingset_activation(folio);
-		trace_android_vh_spec_promote_folio(folio);
 	}
 	if (folio_test_idle(folio))
 		folio_clear_idle(folio);
@@ -1019,6 +1018,11 @@ void folios_put_refs(struct folio_batch *folios, unsigned int *refs)
 				free_zone_device_folio(folio);
 			continue;
 		}
+
+		trace_android_vh_folios_put_refs_direct_free(folio, nr_refs,
+							&lruvec, &direct_free);
+		if (direct_free)
+			goto try_to_free;
 
 		trace_android_vh_folios_put_refs_direct_free_extent(folio, nr_refs,
 						&lruvec, flags, &direct_free);

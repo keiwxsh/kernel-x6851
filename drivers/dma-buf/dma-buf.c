@@ -731,7 +731,6 @@ int dma_buf_begin_new_exec(struct files_struct *old_files)
 	if (my_files) {
 		size_t num_dmabuf_fds, num_dmabuf_fds_check;
 		unsigned int retries = 0;
-		unsigned int max_fds;
 
 		/* Count dmabuf FDs before allocating */
 		spin_lock(&my_files->file_lock);
@@ -761,8 +760,7 @@ retry:
 			goto retry;
 		}
 
-		max_fds = files_fdtable(my_files)->max_fds;
-		for (unsigned int n = 0; n < max_fds; n++) {
+		for (unsigned int n = 0; n < files_fdtable(my_files)->max_fds; n++) {
 			struct file *file = files_lookup_fd_locked(my_files, n);
 			int err;
 
@@ -1790,6 +1788,12 @@ void dma_buf_unpin(struct dma_buf_attachment *attach)
 		dmabuf->ops->unpin(attach);
 }
 EXPORT_SYMBOL_NS_GPL(dma_buf_unpin, DMA_BUF);
+
+void dma_buf_mangle_sg_table(struct sg_table *sg_table)
+{
+	mangle_sg_table(sg_table);
+}
+EXPORT_SYMBOL_NS_GPL(dma_buf_mangle_sg_table, DMA_BUF);
 
 /**
  * dma_buf_map_attachment - Returns the scatterlist table of the attachment;

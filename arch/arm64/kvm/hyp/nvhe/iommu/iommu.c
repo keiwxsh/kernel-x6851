@@ -12,6 +12,7 @@
 #include <kvm/iommu.h>
 #include <kvm/device.h>
 
+#include <nvhe/alloc.h>
 #include <nvhe/iommu.h>
 #include <nvhe/mem_protect.h>
 #include <nvhe/mm.h>
@@ -822,6 +823,9 @@ size_t kvm_iommu_map_pages(pkvm_handle_t domain_id,
 	    iova + size < iova || paddr + size < paddr)
 		return -E2BIG;
 
+	if (!IS_ALIGNED(iova | paddr, pgsize))
+		return -EINVAL;
+
 	if (domain_id == KVM_IOMMU_DOMAIN_IDMAP_ID)
 		return -EINVAL;
 
@@ -886,6 +890,9 @@ size_t kvm_iommu_unmap_pages(pkvm_handle_t domain_id, unsigned long iova,
 
 	if (__builtin_mul_overflow(pgsize, pgcount, &size) ||
 	    iova + size < iova)
+		return 0;
+
+	if (!IS_ALIGNED(iova, pgsize))
 		return 0;
 
 	if (domain_id == KVM_IOMMU_DOMAIN_IDMAP_ID)
@@ -965,6 +972,9 @@ size_t kvm_iommu_map_sg(pkvm_handle_t domain_id, unsigned long iova, struct kvm_
 	if (prot & ~IOMMU_PROT_MASK)
 		return 0;
 
+	if (domain_id == KVM_IOMMU_DOMAIN_IDMAP_ID)
+		return 0;
+
 	domain = handle_to_domain(domain_id);
 	if (!domain || domain_get(domain))
 		return 0;
@@ -980,6 +990,9 @@ size_t kvm_iommu_map_sg(pkvm_handle_t domain_id, unsigned long iova, struct kvm_
 
 		if (__builtin_mul_overflow(pgsize, pgcount, &size) ||
 		    iova + size < iova)
+			goto out_unpin_sg;
+
+		if (!IS_ALIGNED(iova | phys, pgsize))
 			goto out_unpin_sg;
 
 		ret = __pkvm_use_dma(phys, size, __get_vcpu());
@@ -1172,4 +1185,28 @@ int kvm_iommu_iotlb_sync_map(pkvm_handle_t domain_id,
 	ret = kvm_iommu_ops->iotlb_sync_map(domain, iova, size);
 	domain_put(domain);
 	return ret;
+}
+
+int kvm_iommu_request_hyp_alloc(void)
+{
+	struct kvm_hyp_req *req;
+	struct pkvm_hyp_vcpu *hyp_vcpu = __get_vcpu();
+	size_t nr_pages = hyp_alloc_missing_donations();
+
+	if (!nr_pages)
+		return -ENOENT;
+
+	if (hyp_vcpu)
+		req = pkvm_hyp_req_reserve(hyp_vcpu, KVM_HYP_LAST_REQ);
+	else
+		req = this_cpu_ptr(&host_hyp_reqs);
+
+	if (!req || (req->type != KVM_HYP_LAST_REQ))
+		return -EBUSY;
+
+	req->type = KVM_HYP_REQ_TYPE_MEM;
+	req->mem.dest = REQ_MEM_DEST_HYP_ALLOC;
+	req->mem.nr_pages = nr_pages;
+	req->mem.sz_alloc = PAGE_SIZE;
+	return 0;
 }
