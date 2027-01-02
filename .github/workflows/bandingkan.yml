@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: ID run build yang hijau (angka di URL)
+        description: ID run "Bikin boot.img" yang hijau (angka di URL)
         required: true
 permissions:
   contents: read
@@ -21,10 +21,10 @@ jobs:
           sudo apt-get install -y lz4 erofs-utils e2fsprogs
           pip install --break-system-packages pyelftools
           cargo install --locked --git https://github.com/rhythmcache/payload-dumper-rust --rev 599e9953f841c9d4c4243b3d0e296eb3af231f65
-      - name: Ambil hasil build
+      - name: Ambil Module.symvers
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "${{ inputs.run_id }}" -R "$GITHUB_REPOSITORY" -n hasil-r53 -D build
+        run: gh run download "${{ inputs.run_id }}" -R "$GITHUB_REPOSITORY" -n symvers -D build
       - name: Ekstrak paket 130
         run: |
           curl -fsSL --retry 3 -o full.zip "$FULL"

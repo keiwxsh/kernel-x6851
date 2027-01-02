@@ -38,16 +38,26 @@ jobs:
           test -f stock.config || { echo "::error::stock.config belum ada di root repo"; exit 1; }
           mkdir -p out
           cp stock.config out/.config
-          scripts/config --file out/.config -d TRIM_UNUSED_KSYMS -d MODULE_SIG_PROTECT
+          scripts/config --file out/.config -d TRIM_UNUSED_KSYMS -d MODULE_SIG_PROTECT -d LOCALVERSION_AUTO
           make O=out ARCH=arm64 LLVM=1 rustavailable olddefconfig
           scripts/diffconfig stock.config out/.config | tee out/beda-config.txt
       - name: Build
         run: |
           touch protected_module_names_list
-          echo "-android16-6-x6851" > localversion
+          # Samakan persis vermagic kernel stock: 6.12.58-android16-6-g59d87130986d-ab15472332-4k
+          # (dari `uname -r` device + sisa build id Google GKI ab15472332).
+          # Localversion_AUTO dimatikan (repo ini snapshot, bukan commit git asli);
+          # suffix -4k tetap datang dari CONFIG_LOCALVERSION="-4k" di stock.config.
+          echo "-android16-6-g59d87130986d-ab15472332" > localversion
           export LOCALVERSION=""
           export KBUILD_GENDWARFKSYMS_STABLE=1
           make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 Image modules
+          KR="$(cat out/include/config/kernel.release)"
+          echo "kernel.release=$KR"
+          if [ "$KR" != "6.12.58-android16-6-g59d87130986d-ab15472332-4k" ]; then
+            echo "::error::kernel.release beda dari stock: $KR"
+            exit 1
+          fi
       - name: Alat QEMU
         run: sudo apt-get install -y qemu-system-arm gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - name: Bikin initramfs tes
@@ -136,3 +146,8 @@ jobs:
         with:
           name: log-qemu
           path: boot.log
+      - name: Upload Module.symvers
+        uses: actions/upload-artifact@v4
+        with:
+          name: symvers
+          path: out/Module.symvers
