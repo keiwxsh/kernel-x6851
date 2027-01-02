@@ -96,6 +96,8 @@
   bit_wait
   bit_wait_timeout
   __blk_alloc_disk
+  blk_crypto_profile_destroy
+  blk_crypto_profile_init
   blk_execute_rq
   blk_execute_rq_nowait
   blk_get_queue
@@ -1108,6 +1110,7 @@
   __ethtool_get_link_ksettings
   ethtool_op_get_link
   ethtool_op_get_ts_info
+  ethtool_params_from_link_mode
   ethtool_sprintf
   ethtool_virtdev_set_link_ksettings
   eth_type_trans
@@ -1836,6 +1839,7 @@
   l2tp_tunnel_register
   l2tp_udp_encap_recv
   l2tp_xmit_skb
+  led_blink_set_oneshot
   led_classdev_flash_register_ext
   led_classdev_flash_unregister
   led_classdev_unregister
@@ -1845,6 +1849,7 @@
   led_set_brightness_sync
   led_set_flash_brightness
   led_set_flash_timeout
+  led_stop_software_blink
   led_trigger_event
   led_trigger_register
   led_trigger_register_simple
@@ -3087,6 +3092,7 @@
   snd_interval_refine
   snd_jack_set_key
   snd_pcm_format_width
+  snd_pcm_hw_constraint_msbits
   _snd_pcm_hw_params_any
   snd_pcm_stream_lock
   snd_pcm_stream_unlock
@@ -4086,6 +4092,8 @@
   vsnprintf
   vsprintf
   vunmap
+  vunmap_range_noflush
+  __vunmap_range_noflush
   vzalloc_noprof
   wait_for_completion
   wait_for_completion_interruptible
@@ -4173,6 +4181,8 @@
   xsk_tx_peek_desc
   xsk_tx_release
   xsk_uses_need_wakeup
+  xt_register_targets
+  xt_unregister_targets
   zap_page_range_single
   zap_vma_ptes
   zlib_deflate

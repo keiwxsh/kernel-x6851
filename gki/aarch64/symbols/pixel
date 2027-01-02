@@ -1496,6 +1496,7 @@
   irq_work_run
   irq_work_sync
   is_vmalloc_addr
+  is_wrapfd_file
   jiffies
   jiffies_to_msecs
   jiffies_to_usecs
@@ -2263,6 +2264,7 @@
   _raw_spin_lock_irq
   _raw_spin_lock_irqsave
   raw_spin_rq_lock_nested
+  raw_spin_rq_trylock
   raw_spin_rq_unlock
   _raw_spin_trylock
   _raw_spin_trylock_bh
@@ -2274,6 +2276,7 @@
   _raw_write_lock_bh
   _raw_write_lock_irq
   _raw_write_lock_irqsave
+  _raw_write_trylock
   _raw_write_unlock
   _raw_write_unlock_bh
   _raw_write_unlock_irq
@@ -3433,6 +3436,9 @@
   vcalloc_noprof
   vendor_data_pad
   verify_pkcs7_signature
+  vfio_platform_region_ioaddr
+  __vfio_platform_register_reset
+  vfio_platform_unregister_reset
   vfree
   video_devdata
   video_device_alloc
@@ -3502,6 +3508,14 @@
   wireless_send_event
   woken_wake_function
   work_busy
+  wrapfd_acquire_ownership
+  wrapfd_add_listener
+  wrapfd_allow_guests
+  wrapfd_del_listener
+  wrapfd_get_mappable
+  wrapfd_prohibit_guests
+  wrapfd_put_mappable
+  wrapfd_release_ownership
   wwan_create_port
   wwan_port_get_drvdata
   wwan_port_rx

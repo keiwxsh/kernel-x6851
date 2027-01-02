@@ -3146,7 +3146,6 @@ rescan:
 		xhci_dbg(xhci, "endpoint disable with ep_state 0x%x\n",
 			 ep->ep_state);
 done:
-	host_ep->hcpriv = NULL;
 	spin_unlock_irqrestore(&xhci->lock, flags);
 }
 
@@ -4284,13 +4283,10 @@ static int xhci_setup_device(struct usb_hcd *hcd, struct usb_device *udev,
 		dev_warn(&udev->dev, "Device not responding to setup %s.\n", act);
 
 		mutex_unlock(&xhci->mutex);
-
-		if (!virt_dev->sideband) {
-			ret = xhci_disable_and_free_slot(xhci, udev->slot_id);
-			if (!ret) {
-				if (xhci_alloc_dev(hcd, udev) == 1)
-					xhci_setup_addressable_virt_dev(xhci, udev);
-			}
+		ret = xhci_disable_and_free_slot(xhci, udev->slot_id);
+		if (!ret) {
+			if (xhci_alloc_dev(hcd, udev) == 1)
+				xhci_setup_addressable_virt_dev(xhci, udev);
 		}
 		kfree(command->completion);
 		kfree(command);
